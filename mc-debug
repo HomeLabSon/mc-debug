@@ -33,7 +33,7 @@ mc-debug <command>
   spam [period]             rspamd actions, postfix rejects, top flagged senders, quarantine count (default 24h)
   findspam <text> [period]  flagged/rejected mails matching sender, recipient or IP, plus junk folder search
   mailtrace <message-id> [period]  where did a mail go? rspamd decisions, postfix delivery, dovecot filing (default 72h)
-  show <user> <msg-id|subject|uid:<uid>> [full|links]  read one mail; uid:<uid> reads that UID in INBOX (read-only)
+  show <user> <msg-id|subject|uid:<uid>> [full|links]  headers only; full adds body and attachments (read-only)
   last <user> [period] [count]  latest received mails of a user (all folders except Sent/Drafts), newest first
 USAGE
 }
@@ -236,25 +236,26 @@ if mode == "links":
                     seen.add(url)
                     print("(plain) %s" % url)
     sys.exit(0)
-print("--- body" + ("" if full else " (first 40 lines, add full for all)"))
-body = msg.get_body(preferencelist=("plain", "html"))
-if body is None:
-    print("(no text part)")
-else:
-    t = body.get_content()
-    if body.get_content_type() == "text/html":
-        t = re.sub(r"(?is)<a\s[^>]*?href=.([^\x22\x27>\s]+)[^>]*>(.*?)</a>", lambda m: m.group(2) + " <" + html.unescape(m.group(1)) + ">", t)
-        t = re.sub(r"(?is)<(script|style).*?</\1>", " ", t)
-        t = re.sub(r"<[^>]+>", " ", t)
-    lines = [re.sub(r"[ \t]+", " ", clean(l)).strip() for l in t.splitlines()]
-    lines = [l for l in lines if l]
-    for l in (lines if full else lines[:40]):
-        print(l)
-atts = list(msg.iter_attachments())
-if atts:
-    print("--- attachments")
-    for p in atts:
-        print("%s  %s  %d bytes" % (clean(p.get_filename() or "(no name)"), p.get_content_type(), len(p.get_payload(decode=True) or b"")))
+if full:
+    print("--- body")
+    body = msg.get_body(preferencelist=("plain", "html"))
+    if body is None:
+        print("(no text part)")
+    else:
+        t = body.get_content()
+        if body.get_content_type() == "text/html":
+            t = re.sub(r"(?is)<a\\s[^>]*?href=.([^^\\x22\\x27>\\s]+)[^>]*>(.*?)</a>", lambda m: m.group(2) + " <" + html.unescape(m.group(1)) + ">", t)
+            t = re.sub(r"(?is)<(script|style).*?</\\1>", " ", t)
+            t = re.sub(r"<[^>]+>", " ", t)
+        lines = [re.sub(r"[ \\t]+", " ", clean(l)).strip() for l in t.splitlines()]
+        lines = [l for l in lines if l]
+        for l in lines:
+            print(l)
+    atts = list(msg.iter_attachments())
+    if atts:
+        print("--- attachments")
+        for p in atts:
+            print("%s  %s  %d bytes" % (clean(p.get_filename() or "(no name)"), p.get_content_type(), len(p.get_payload(decode=True) or b"")))
 ' "$([ "$uid_mode" -eq 1 ] && echo uid || echo "${4:-}")" ;;
   last)
     [ -n "${2:-}" ] || die "usage: mc-debug last <user@domain> [period] [count]  (default: 2d, 20)"
