@@ -33,7 +33,7 @@ mc-debug <command>
   spam [period]             rspamd actions, postfix rejects, top flagged senders, quarantine count (default 24h)
   findspam <text> [period]  flagged/rejected mails matching sender, recipient or IP, plus junk folder search
   mailtrace <message-id> [period]  where did a mail go? rspamd decisions, postfix delivery, dovecot filing (default 72h)
-  show <user> <msg-id|subject> [full|links]  read one mail: key headers, text part, attachment names (read-only)
+  show <user> <msg-id|subject|uid:<uid>> [full|links]  read one mail; uid:<uid> reads that UID in INBOX (read-only)
   last <user> [period] [count]  latest received mails of a user (all folders except Sent/Drafts), newest first
 USAGE
 }
@@ -171,21 +171,36 @@ for l in sys.stdin:
     echo "== dovecot =="
     grep -F -- "$key" "$t" | grep 'dovecot' | sed -E 's/^[a-z0-9-]+ +\| //' | cut -c1-220 ;;
   show)
-    [ -n "${3:-}" ] || die "usage: mc-debug show <user@domain> <message-id or subject text> [full|links]"
+    [ -n "${3:-}" ] || die "usage: mc-debug show <user@domain> <message-id|subject|uid:<uid>> [full|links]"
     command -v python3 >/dev/null || die "python3 not found"
     q="${3#<}"; q="${q%>}"
-    hits=$(dove search -u "$2" HEADER Message-ID "$q" </dev/null 2>/dev/null)
-    [ -n "$hits" ] || hits=$(dove search -u "$2" SUBJECT "$q" </dev/null 2>/dev/null)
+    uid_mode=0
+    if [[ "$3" =~ ^uid:([0-9]+)$ ]]; then
+      uid_mode=1
+      requested_uid="${BASH_REMATCH[1]}"
+      hits=$(dove search -u "$2" mailbox INBOX uid "$requested_uid" </dev/null 2>/dev/null)
+      [ -n "$hits" ] || die "UID $requested_uid not found in INBOX of $2 (UIDs are mailbox-specific)"
+    else
+      hits=$(dove search -u "$2" HEADER Message-ID "$q" </dev/null 2>/dev/null)
+      [ -n "$hits" ] || hits=$(dove search -u "$2" SUBJECT "$q" </dev/null 2>/dev/null)
+    fi
     n=$(printf '%s\n' "$hits" | grep -c .)
     [ "$n" -gt 0 ] || die "no mail found for '$q' in $2"
     first=$(printf '%s\n' "$hits" | head -1); g="${first% *}"; id="${first#* }"
-    echo "== $n match(es), showing the first: $(dove fetch -u "$2" mailbox mailbox-guid "$g" uid "$id" </dev/null) uid $id =="
+    location=$(dove fetch -u "$2" mailbox mailbox-guid "$g" uid "$id" </dev/null)
+    if [ "$uid_mode" -eq 1 ]; then
+      uidvalidity=$(dove mailbox status -u "$2" uidvalidity INBOX </dev/null 2>/dev/null | sed -n 's/.*uidvalidity=\([0-9]*\).*/\1/p')
+      echo "== INBOX uid $id (UIDVALIDITY: ${uidvalidity:-unknown}) =="
+    else
+      echo "== $n match(es), showing the first: $location uid $id =="
+    fi
     dove fetch -u "$2" text mailbox-guid "$g" uid "$id" </dev/null | sed '1s/^text: //' | python3 -c '
 import re, sys, email, signal, html
 from email import policy
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 mode = sys.argv[1] if len(sys.argv) > 1 else ""
 full = mode == "full"
+uid_mode = mode == "uid"
 def clean(s):
     return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(s))
 msg = email.message_from_bytes(sys.stdin.buffer.read(), policy=policy.default)
@@ -199,6 +214,10 @@ for k, v in msg.items():
     elif kl == "received" and n_rec < 3:
         n_rec += 1
         print("Received: %s" % re.sub(r"\s+", " ", clean(v))[:200])
+if uid_mode:
+    print("--- raw headers")
+    for k, v in msg.raw_items():
+        print("%s: %s" % (k, v))
 if mode == "links":
     print("--- links (html anchors with text, then plain-text urls)")
     seen = set()
@@ -236,7 +255,7 @@ if atts:
     print("--- attachments")
     for p in atts:
         print("%s  %s  %d bytes" % (clean(p.get_filename() or "(no name)"), p.get_content_type(), len(p.get_payload(decode=True) or b"")))
-' "${4:-}" ;;
+' "$([ "$uid_mode" -eq 1 ] && echo uid || echo "${4:-}")" ;;
   last)
     [ -n "${2:-}" ] || die "usage: mc-debug last <user@domain> [period] [count]  (default: 2d, 20)"
     command -v python3 >/dev/null || die "python3 not found"
