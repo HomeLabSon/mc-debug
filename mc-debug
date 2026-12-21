@@ -198,6 +198,7 @@ for l in sys.stdin:
 import re, sys, email, signal, html
 from email import policy
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+sys.stdout.reconfigure(errors="backslashreplace")
 mode = sys.argv[1] if len(sys.argv) > 1 else ""
 full = mode == "full"
 uid_mode = mode == "uid"
