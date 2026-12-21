@@ -208,17 +208,13 @@ msg = email.message_from_bytes(sys.stdin.buffer.read(), policy=policy.default)
 keep = ("date", "from", "to", "cc", "reply-to", "return-path", "subject", "message-id", "authentication-results", "received-spf")
 print("--- headers")
 n_rec = 0
-for k, v in msg.items():
+for k, v in msg.raw_items():
     kl = k.lower()
     if full or kl in keep or kl.startswith("x-spam") or kl.startswith("x-rspamd"):
         print("%s: %s" % (k, re.sub(r"\s+", " ", clean(v))[:300]))
     elif kl == "received" and n_rec < 3:
         n_rec += 1
         print("Received: %s" % re.sub(r"\s+", " ", clean(v))[:200])
-if uid_mode:
-    print("--- raw headers")
-    for k, v in msg.raw_items():
-        print("%s: %s" % (k, v))
 if mode == "links":
     print("--- links (html anchors with text, then plain-text urls)")
     seen = set()
